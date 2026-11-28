@@ -12,11 +12,12 @@ A lightweight, real-time web companion and **Multi-Device PTT** plugin for [vPil
 
 - **Remote Connect, Mode C & Ident Controls**: Connect or disconnect from VATSIM, toggle transponder **Mode C** (synced two-way with vPilot and cockpit transponders), and squawk **Ident** directly from your PC browser, tablet, or Virtual EFB.
 - **Connect to VATSIM Modal & Searchable Aircraft Model Picker**: Pre-fills Callsign, Aircraft Type ICAO, SELCAL, and Observer Mode, adds an instant searchable aircraft model dropdown (`10,300+` models from vPilot's database), and syncs entries two-way with vPilot's native Connect dialog.
-- **Multi-Device & Keybind PTT (With Hardware-Safe Isolation & Live Toggle)**: Bind multiple controllers simultaneously (such as an Airbus sidestick **and** a Boeing/Cessna yoke, throttle switches, or keyboard/mouse keys) with one press inside the **Binds** panel.
-  - Uses DirectInput `Background | NonExclusive` mode on **only** bound controllers during flight so other flight hardware (`TCA Quadrant`, rudders, etc.) stays untouched, and includes a live **Enable Multi-Device Hardware PTT** toggle inside the **Binds** modal.
+- **Multi-Device & Keybind PTT (Passive Raw Input + Live Toggle)**: Bind multiple controllers simultaneously (such as an Airbus sidestick **and** a Boeing/Cessna yoke, throttle switches, or keyboard/mouse keys) with one press inside the **Binds** panel.
+  - Uses passive Windows Raw Input (`WM_INPUT`) on **only** bound controllers during flight (never acquires devices exclusively or interferes with sim flight controls), and includes a live **Enable Multi-Device Hardware PTT** toggle inside the **Binds** modal.
   - Works **silently inside vPilot** whenever vPilot is open — **even when the dashboard browser is closed** — and saves persistently to `%LOCALAPPDATA%\vPilot\Plugins\ptt_bindings.json`.
+- **Reduced Background Overhead**: Throttled VATSIM data refresh (`30s`) and metadata-first config lookup to avoid GC/audio contention in `vPilot.exe`.
 - **Two-Way Radio, Dot-Commands & Private Messaging**: Type and send radio text messages on your active COM TX frequency from **General / ATIS**, run native vPilot dot-commands (`.ctaf KJFK`, `.wx ICAO` / `.metar ICAO`, `.atis CALLSIGN`, `.com1`/`.com2`, `.x`/`.sq`, `.wallop`, `.clear`), reply inside private message tabs, or start a PM anytime using `.msg`, `.chat`, or `.message CALLSIGN [text]`. Command replies (CTAF frequencies, METARs, ATIS, and system notices) mirror back live to all open screens, and incoming PMs on inactive tabs show a glowing unread indicator.
-- **Controller 2-Button Action Bar**: Click any controller under **Controllers In Range** to open **Private Message** or **Request ATIS** right underneath that controller.
+- **Controller Action Bar (Direct COM1/COM2 Tuning, PM & ATIS)**: Click any controller under **Controllers In Range** to **Tune COM1**, **Tune COM2** (without altering your TX/RX selection; automatically omitted on `*_OBS` / non-VHF entries), open **Private Message**, or **Request ATIS** directly underneath that controller.
 - **Live Multi-Screen Sync**: Your PC browser, Virtual EFB, and physical tablet all stay synchronized in real time over WebSockets — COM1/COM2 TX & RX lights, PTT state, chat history, PM tabs, and PTT binds mirror automatically across every open client.
 - **Zero External Dependencies**: Built-in web server (port `8085`) and WebSocket server (port `9090`) start automatically when vPilot opens and close cleanly when vPilot exits — no Python or manual launcher needed.
 - **Works Directly or Over LAN**: Automatically uses `window.location.hostname` on Virtual EFB (Android) and tablets (`http://<YOUR-PC-IP>:8085`), `http://localhost:8085` on the simulator PC, and falls back to `localhost` even if `Dashboard/index.html` is opened directly (`file://`).
@@ -49,7 +50,7 @@ A lightweight, real-time web companion and **Multi-Device PTT** plugin for [vPil
 
 ### Option A: 1-Click Install (Recommended)
 
-1. Extract the **entire** downloaded ZIP archive to any folder (e.g., `Documents\vPilot-Tablet-Dashboard-v1.3`).
+1. Extract the **entire** downloaded ZIP archive to any folder (e.g., `Documents\vPilot-Tablet-Dashboard-v1.4`).
    - **Tip:** Before extracting, right-click the downloaded `.zip` file → **Properties** → under **Security**, check **Unblock** → **Apply** → **OK**. This prevents Windows Smart App Control from blocking `Install.bat`.
 2. Double-click **`Install.bat`** inside the extracted folder.
    - **If Windows Smart App Control says** *"Smart App Control blocked a file that may be unsafe"* / *"This file was blocked because files of this type from the internet can be dangerous"*:
@@ -123,7 +124,7 @@ All open sessions (PC browser, Virtual EFB, and tablet) mirror vPilot and stay s
   - `.x 2200` / `.sq 7000` — Set transponder squawk code
   - `.msg CALLSIGN [text]` / `.chat CALLSIGN` / `.message CALLSIGN` — Open a PM tab (and send text if included)
   - `.clear` — Clear the dashboard message log
-- **Controller 2-Button Bar:** Click any controller in **Controllers In Range** to expand the 2-button bar (**Private Message** | **Request ATIS**).
+- **Controller Action Bar:** Click any controller in **Controllers In Range** to expand the action drawer: **Tune COM1** / **Tune COM2** (for ATC/ATIS VHF frequencies, keeping TX/RX selection unchanged) plus **Private Message** and **Request ATIS**.
 - **Unread PM Badge:** Inactive PM tabs show a glowing dot whenever a new message arrives until you open that tab.
 
 ---
@@ -149,7 +150,7 @@ vPilot-Tablet-Dashboard/
     ├── vPilotTabletMirror.sln               # Visual Studio solution (.NET Framework 4.7.2)
     └── vPilotTabletMirror/
         ├── TabletPlugin.cs                  # vPilot plugin, HTTP & WebSocket server, message routing
-        ├── MultiPttManager.cs               # DirectInput + Win32 global Multi-PTT polling & capture
+        ├── MultiPttManager.cs               # Passive Raw Input (WM_INPUT) & global Multi-PTT engine
         └── Properties/AssemblyInfo.cs
 ```
 

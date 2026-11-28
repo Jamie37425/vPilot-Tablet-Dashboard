@@ -1,6 +1,6 @@
 ﻿========================================================================
              vPilot Tablet Dashboard & Virtual EFB Mirror
-                             Version 1.3
+                             Version 1.4
 ========================================================================
 
 A lightweight web companion for vPilot (VATSIM). Connect/disconnect from
@@ -117,11 +117,13 @@ B) ON VIRTUAL EFB (Android) OR A PHYSICAL TABLET / IPAD / PHONE (Same Wi-Fi):
   CALLSIGN, .com1 124.850, .x 2200, .wallop, .clear, or .msg / .chat /
   .message CALLSIGN right from any PC or tablet browser — replies mirror
   live in General / ATIS.
-- Private Messages: Click any controller in Controllers In Range to open
-  the 2-button bar (Private Message | Request ATIS), or type
-  ".msg CALLSIGN message" / ".message CALLSIGN" in General / ATIS.
-- Request ATIS: Click any controller and tap Request ATIS to view their
-  VATSIM ATIS in the General / ATIS tab.
+- Private Messages & Controller COM1/COM2 Tuning: Click any controller in
+  Controllers In Range to expand its action drawer:
+  * Tune COM1 / Tune COM2: Immediately tune that controller's VHF
+    frequency onto COM1 or COM2 without changing your active TX/RX
+    selection (ignored cleanly for *_OBS / non-VHF entries).
+  * Private Message / Request ATIS: Open a PM tab or view ATIS in General.
+  (You can also type ".msg CALLSIGN message" in General / ATIS.)
 
 ------------------------------------------------------------------------
                               UNINSTALLING

@@ -542,15 +542,15 @@
         }
         .controller-actions {
             display: none;
+            grid-template-columns: 1fr 1fr;
             gap: 6px;
             padding: 4px 6px 6px 24px;
             margin-bottom: 4px;
         }
         .controller-actions.open {
-            display: flex;
+            display: grid;
         }
         .ctrl-action-btn {
-            flex: 1;
             padding: 6px 8px;
             border-radius: 4px;
             border: 1px solid #3c3c3c;
@@ -561,6 +561,19 @@
             cursor: pointer;
             transition: background 0.15s, border-color 0.15s, color 0.15s;
             text-align: center;
+        }
+        .ctrl-action-btn.com1-btn:hover,
+        .ctrl-action-btn.com1-btn:active,
+        .ctrl-action-btn.com2-btn:hover,
+        .ctrl-action-btn.com2-btn:active {
+            background: rgba(0, 192, 192, 0.22);
+            border-color: #00c0c0;
+            color: #ffffff;
+        }
+        .ctrl-action-btn.tuned {
+            background: rgba(0, 192, 192, 0.35) !important;
+            border-color: #00ffff !important;
+            color: #ffffff !important;
         }
         .ctrl-action-btn.pm-btn:hover,
         .ctrl-action-btn.pm-btn:active {
@@ -1606,6 +1619,39 @@
             input.value = "";
         }
 
+        function isTunableController(controller) {
+            if (!controller || !controller.Callsign) return false;
+            const cs = controller.Callsign.trim().toUpperCase();
+            if (!cs || cs.endsWith("OBS")) return false;
+            const freqVal = parseFloat(controller.Frequency);
+            return !Number.isNaN(freqVal) && freqVal >= 118.0 && freqVal <= 136.995;
+        }
+
+        function createTuneComButton(radio, controller) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `ctrl-action-btn com${radio}-btn`;
+            const defaultLabel = `Tune COM${radio}`;
+            btn.innerText = defaultLabel;
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                if (!ws || ws.readyState !== WebSocket.OPEN) return;
+                ws.send(JSON.stringify({
+                    Action: "tune_com",
+                    Radio: radio,
+                    Frequency: controller.Frequency,
+                    Callsign: controller.Callsign
+                }));
+                btn.innerText = `COM${radio} Tuned`;
+                btn.classList.add('tuned');
+                setTimeout(() => {
+                    btn.classList.remove('tuned');
+                    btn.innerText = defaultLabel;
+                }, 900);
+            };
+            return btn;
+        }
+
         function updateControllersList(list) {
             const listEl = document.getElementById('controllers-list');
             if (!listEl) return;
@@ -1667,6 +1713,13 @@
 
                         const actionsBar = document.createElement('div');
                         actionsBar.className = 'controller-actions' + (isExpanded ? ' open' : '');
+
+                        if (isTunableController(c)) {
+                            const com1Btn = createTuneComButton(1, c);
+                            const com2Btn = createTuneComButton(2, c);
+                            actionsBar.appendChild(com1Btn);
+                            actionsBar.appendChild(com2Btn);
+                        }
 
                         const pmBtn = document.createElement('button');
                         pmBtn.type = 'button';

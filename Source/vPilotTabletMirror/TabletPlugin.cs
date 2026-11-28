@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -40,6 +41,9 @@ namespace vPilotTabletMirror
         // Radio & RX/TX State
         private string _com1Freq = "122.800";
         private string _com2Freq = "121.500";
+        private string _lastSimCom1 = null;
+        private string _lastSimCom2 = null;
+        private long _commandErrorSeq = 0;
         private bool _com1Tx = true;
         private bool _com2Tx = false;
         private bool _com1Rx = true;
@@ -96,7 +100,7 @@ namespace vPilotTabletMirror
 
         private enum DEFINITIONS { RadioData }
         private enum REQUESTS { RadioRequest }
-        private enum EVENTS { Com1TransmitSelect, Com2TransmitSelect, ComReceiveAllToggle }
+        private enum EVENTS { Com1TransmitSelect, Com2TransmitSelect, ComReceiveAllToggle, Com1RadioSetHz, Com2RadioSetHz }
         private enum GROUP_ID { DEFAULT }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi, Pack = 1)]
@@ -324,6 +328,25 @@ namespace vPilotTabletMirror
                         BroadcastRadioStateQuick();
                     }
                 }
+                else if (cmd != null && cmd.GetType().Name == "SetComRadioFrequencyCommand")
+                {
+                    byte index = GetPropOrFieldValue<byte>(cmd, "Index", (byte)0);
+                    uint rawFreq = GetPropOrFieldValue<uint>(cmd, "Frequency", 0);
+                    if (rawFreq > 0)
+                    {
+                        string tuned = FormatFrequencyUint(rawFreq);
+                        if (index == 1 && _com1Freq != tuned)
+                        {
+                            _com1Freq = tuned;
+                            BroadcastRadioStateQuick();
+                        }
+                        else if (index == 2 && _com2Freq != tuned)
+                        {
+                            _com2Freq = tuned;
+                            BroadcastRadioStateQuick();
+                        }
+                    }
+                }
             }
             catch (Exception) { }
         }
@@ -422,7 +445,11 @@ namespace vPilotTabletMirror
 
                 string typeName = GetPropOrFieldValue<object>(e, "Type")?.ToString() ?? "Info";
                 string severity = "Info";
-                if (string.Equals(typeName, "Error", StringComparison.OrdinalIgnoreCase)) severity = "Error";
+                if (string.Equals(typeName, "Error", StringComparison.OrdinalIgnoreCase))
+                {
+                    severity = "Error";
+                    Interlocked.Increment(ref _commandErrorSeq);
+                }
                 else if (string.Equals(typeName, "Warning", StringComparison.OrdinalIgnoreCase)) severity = "Warning";
 
                 BroadcastSystemNotification(severity, message);
@@ -436,6 +463,7 @@ namespace vPilotTabletMirror
             try
             {
                 if (e == null) return;
+                Interlocked.Increment(ref _commandErrorSeq);
                 string err = GetPropOrFieldValue<string>(e, "ErrorMessage");
                 if (!string.IsNullOrWhiteSpace(err))
                 {
@@ -614,15 +642,19 @@ namespace vPilotTabletMirror
         {
             if (freq >= 100000000)
             {
-                return (freq / 1000000.0m).ToString("0.000");
+                return (freq / 1000000.0m).ToString("0.000", CultureInfo.InvariantCulture);
             }
             if (freq >= 100000)
             {
-                return (freq / 1000.0m).ToString("0.000");
+                return (freq / 1000.0m).ToString("0.000", CultureInfo.InvariantCulture);
+            }
+            if (freq >= 18000 && freq <= 37000)
+            {
+                return ((freq + 100000) / 1000.0m).ToString("0.000", CultureInfo.InvariantCulture);
             }
             if (freq >= 100)
             {
-                return freq.ToString("0.000");
+                return freq.ToString("0.000", CultureInfo.InvariantCulture);
             }
             return freq.ToString();
         }
@@ -811,6 +843,17 @@ namespace vPilotTabletMirror
                     {
                         SetActiveCom(radio);
                     }
+                }
+                else if (action == "tune_com")
+                {
+                    int radio = 0;
+                    if (command.TryGetValue("Radio", out var radioObj))
+                    {
+                        int.TryParse(radioObj?.ToString(), out radio);
+                    }
+                    string freqStr = command.TryGetValue("Frequency", out var freqObj) ? freqObj?.ToString() : "";
+                    string callsignStr = command.TryGetValue("Callsign", out var csObj) ? csObj?.ToString() : "";
+                    TuneComFrequency(radio, freqStr, callsignStr, socket);
                 }
                 else if (action == "toggle_rx")
                 {
@@ -1382,6 +1425,108 @@ namespace vPilotTabletMirror
             BroadcastRadioStateQuick();
         }
 
+        private static bool TryParseVhfFrequencyMhz(string rawFrequency, out string normalizedFreq, out uint freqHz)
+        {
+            normalizedFreq = "";
+            freqHz = 0;
+            if (string.IsNullOrWhiteSpace(rawFrequency)) return false;
+
+            if (!decimal.TryParse(
+                rawFrequency.Trim(),
+                NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out decimal freqMhz))
+            {
+                return false;
+            }
+
+            if (freqMhz < 118.000m || freqMhz > 136.995m) return false;
+
+            normalizedFreq = freqMhz.ToString("0.000", CultureInfo.InvariantCulture);
+            freqHz = (uint)decimal.Round(freqMhz * 1000000m, 0, MidpointRounding.AwayFromZero);
+            return true;
+        }
+
+        private void TuneComFrequency(int radio, string frequencyStr, string callsignStr, IWebSocketConnection socket)
+        {
+            if (radio != 1 && radio != 2)
+            {
+                SendErrorToClient(socket, "General", $"Cannot tune COM radio: invalid radio index '{radio}'.");
+                return;
+            }
+
+            string cleanCallsign = (callsignStr ?? "").Trim().ToUpperInvariant();
+            if (!string.IsNullOrEmpty(cleanCallsign) &&
+                (cleanCallsign.EndsWith("OBS", StringComparison.OrdinalIgnoreCase) || cleanCallsign == "OBS"))
+            {
+                SendErrorToClient(socket, "General", $"Cannot tune {cleanCallsign}: observers have no controller COM frequency.");
+                return;
+            }
+
+            if (!TryParseVhfFrequencyMhz(frequencyStr, out string normalizedFreq, out uint freqHz))
+            {
+                SendErrorToClient(socket, "General", $"Cannot tune COM{radio}: '{frequencyStr}' is outside valid VHF controller range (118.000-136.995 MHz).");
+                return;
+            }
+
+            bool vpilotDispatched = false;
+            bool simConnectDispatched = false;
+            long errSeqBefore = Interlocked.Read(ref _commandErrorSeq);
+
+            try
+            {
+                var vpilotAssembly = GetVpilotAssembly();
+                if (vpilotAssembly != null && _eventBroker != null)
+                {
+                    var parserMethod = ResolveVpilotCommandParser(vpilotAssembly);
+                    if (parserMethod != null)
+                    {
+                        var parsedCmd = parserMethod.Invoke(null, new object[] { $".com{radio} {normalizedFreq}" });
+                        if (parsedCmd != null)
+                        {
+                            TryFireVpilotCommand(parsedCmd, socket);
+                            vpilotDispatched = Interlocked.Read(ref _commandErrorSeq) == errSeqBefore;
+                        }
+                    }
+                }
+            }
+            catch (TargetInvocationException tie) when (tie.InnerException != null)
+            {
+                SendErrorToClient(socket, "General", $"COM{radio} tune error: {tie.InnerException.Message}");
+                return;
+            }
+            catch { }
+
+            try
+            {
+                if (_simConnect != null)
+                {
+                    var ev = radio == 1 ? EVENTS.Com1RadioSetHz : EVENTS.Com2RadioSetHz;
+                    _simConnect.TransmitClientEvent(SimConnect.SIMCONNECT_OBJECT_ID_USER, ev, freqHz, GROUP_ID.DEFAULT, SIMCONNECT_EVENT_FLAG.DEFAULT);
+                    simConnectDispatched = true;
+                }
+            }
+            catch { }
+
+            if (vpilotDispatched || simConnectDispatched)
+            {
+                if (radio == 1 && _com1Freq != normalizedFreq)
+                {
+                    _com1Freq = normalizedFreq;
+                    BroadcastRadioStateQuick();
+                }
+                else if (radio == 2 && _com2Freq != normalizedFreq)
+                {
+                    _com2Freq = normalizedFreq;
+                    BroadcastRadioStateQuick();
+                }
+            }
+            else if (Interlocked.Read(ref _commandErrorSeq) == errSeqBefore)
+            {
+                SendErrorToClient(socket, "General", $"Cannot tune COM{radio} to {normalizedFreq}: vPilot/SimConnect is not ready.");
+            }
+        }
+
         private void ToggleRx(int radio)
         {
             if (radio == 1) _com1Rx = !_com1Rx;
@@ -1459,6 +1604,8 @@ namespace vPilotTabletMirror
                 _simConnect.MapClientEventToSimEvent(EVENTS.Com1TransmitSelect, "COM1_TRANSMIT_SELECT");
                 _simConnect.MapClientEventToSimEvent(EVENTS.Com2TransmitSelect, "COM2_TRANSMIT_SELECT");
                 _simConnect.MapClientEventToSimEvent(EVENTS.ComReceiveAllToggle, "COM_RECEIVE_ALL_TOGGLE");
+                _simConnect.MapClientEventToSimEvent(EVENTS.Com1RadioSetHz, "COM_RADIO_SET_HZ");
+                _simConnect.MapClientEventToSimEvent(EVENTS.Com2RadioSetHz, "COM2_RADIO_SET_HZ");
             }
             catch (Exception)
             {
@@ -1493,6 +1640,8 @@ namespace vPilotTabletMirror
             catch (Exception)
             {
                 _simConnect = null;
+                _lastSimCom1 = null;
+                _lastSimCom2 = null;
             }
         }
 
@@ -1504,13 +1653,21 @@ namespace vPilotTabletMirror
                 bool changed = false;
                 if (radios.Com1 > 100)
                 {
-                    string f1 = radios.Com1.ToString("0.000");
-                    if (_com1Freq != f1) { _com1Freq = f1; changed = true; }
+                    string f1 = radios.Com1.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (_lastSimCom1 != f1)
+                    {
+                        _lastSimCom1 = f1;
+                        if (_com1Freq != f1) { _com1Freq = f1; changed = true; }
+                    }
                 }
                 if (radios.Com2 > 100)
                 {
-                    string f2 = radios.Com2.ToString("0.000");
-                    if (_com2Freq != f2) { _com2Freq = f2; changed = true; }
+                    string f2 = radios.Com2.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (_lastSimCom2 != f2)
+                    {
+                        _lastSimCom2 = f2;
+                        if (_com2Freq != f2) { _com2Freq = f2; changed = true; }
+                    }
                 }
 
                 if (changed)
